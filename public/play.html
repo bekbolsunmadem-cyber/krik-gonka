@@ -1,0 +1,75 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Крик-гонка</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font-family:system-ui,-apple-system,Roboto,Arial,sans-serif;background:#0c3b3f;color:#fff8e7;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;transition:background .2s}
+main{width:100%;max-width:400px;display:flex;flex-direction:column;gap:18px;align-items:center;position:relative;z-index:1}
+h1{font-size:34px;line-height:1.1;font-weight:900}p{font-size:19px;line-height:1.4}
+input,button{width:100%;font:inherit;font-size:21px;border-radius:14px;padding:17px;border:0}
+input{background:#fff8e7;color:#0c2426;text-align:center}
+button{background:#ffc928;color:#0c2426;font-weight:800}button:disabled{opacity:.5}
+:focus-visible{outline:4px solid #fff;outline-offset:3px}
+#icon{font-size:110px;line-height:1.1;transform:scaleX(-1)}
+#fill{position:fixed;left:0;right:0;bottom:0;height:100%;background:#ff5a4f;transform:scaleY(0);transform-origin:bottom;transition:transform .1s linear}
+small{font-size:15px;color:#b9d3d0;line-height:1.4}[hidden]{display:none!important}
+</style></head><body><div id="fill"></div><main>
+<div id="icon" hidden></div><h1 id="h">Крик-гонка</h1><p id="p">Введите имя, его увидят на большом экране</p>
+<input id="name" maxlength="16" placeholder="Ваше имя" autocomplete="given-name" aria-label="Ваше имя">
+<button id="b">Включить микрофон</button>
+<small id="s">Звук не записывается. Телефон передаёт только громкость.</small></main>
+<script>
+const $=i=>document.getElementById(i),code=location.pathname.split('/').pop();
+const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+let key=store.get('kg-key');if(!key){key=Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);store.set('kg-key',key)}
+$('name').value=store.get('kg-name')||'';
+let ws,ctx,an,buf,floor=-55,calibrated=false,phase='',stopped=false,smooth=0,lock,stream;
+const say=(h,p)=>{$('h').textContent=h;$('p').textContent=p||''};
+async function mic(){
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const src=ctx.createMediaStreamSource(stream);an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);src.connect(an);
+  stream.getAudioTracks()[0].onended=()=>micLost();
+}
+function micLost(){an=null;if(stopped)return;$('b').hidden=false;$('b').disabled=false;$('b').textContent='Включить микрофон снова';say('Микрофон отключился','Нажмите кнопку, чтобы вернуться в игру')}
+function db(){an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;return 20*Math.log10(Math.sqrt(s/buf.length)+1e-6)}
+async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&an){awake();ctx.resume()}});
+$('b').onclick=async()=>{
+  const name=$('name').value.trim();if(!name){$('name').focus();$('p').textContent='Сначала напишите имя';return}
+  store.set('kg-name',name);$('b').disabled=true;
+  if(!navigator.mediaDevices){say('Браузер не даёт микрофон','Откройте ссылку в Safari или Chrome, а не внутри другого приложения');$('b').disabled=false;return}
+  try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();ctx.resume();await mic()}
+  catch(e){say('Нет доступа к микрофону','Разрешите микрофон для этого сайта в настройках браузера, затем обновите страницу');$('b').disabled=false;$('b').textContent='Попробовать ещё раз';return}
+  $('name').hidden=$('b').hidden=true;awake();
+  say('Тихо…','Две секунды молчим, настраиваю микрофон');
+  const a=[];await new Promise(r=>{const i=setInterval(()=>{if(an)a.push(db())},60);setTimeout(()=>{clearInterval(i);r()},1800)});
+  a.sort((x,y)=>x-y);floor=Math.max(-65,Math.min(-32,a[Math.floor(a.length/2)]||-55));
+  calibrated=true;
+  if(ws&&ws.readyState===1)ws.send('{"t":"ready"}'),show(lastState);else connect();
+};
+let lastState;
+function connect(){
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>{ws.send(JSON.stringify({t:'join',code,key,name:$('name').value}));if(calibrated)ws.send('{"t":"ready"}')};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);
+    if(m.t==='error'){stopped=true;say('Не получилось',m.text);if(stream)stream.getTracks().forEach(t=>t.stop());an=null;$('icon').hidden=true;$('fill').style.transform='scaleY(0)'}
+    if(m.t==='state'){lastState=m;show(m)}};
+  ws.onclose=()=>{if(stopped)return;phase='';say('Связь пропала','Подключаюсь снова…');setTimeout(connect,1500)};
+}
+function show(m){
+  if(!m||!an)return;phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
+  const who=m.team?'Ваша команда: '+m.team:m.name+', это ваш бегун';
+  $('s').hidden=phase!=='lobby';
+  if(phase==='lobby')say('Вы в игре!',who+'. Проверьте голос и ждите старта');
+  if(phase==='countdown')say('Приготовьтесь','Держите телефон в 20 см от лица');
+  if(phase==='race')say('КРИЧИ!','Чем громче, тем быстрее');
+  if(phase==='done')say(m.place===1?'Победа!':m.place?m.place+' место из '+m.of:'Гонка окончена','Не закрывайте страницу, может быть реванш');
+  if((phase==='countdown'||phase==='race')&&navigator.vibrate)navigator.vibrate(phase==='race'?300:80);
+}
+setInterval(()=>{
+  if(!an)return;if(ctx.state!=='running')ctx.resume();
+  const lo=Math.max(floor+10,-42),v=Math.max(0,Math.min(1,(db()-lo)/(-8-lo)));
+  smooth+=(v-smooth)*.6;$('fill').style.transform='scaleY('+(phase==='done'?0:smooth.toFixed(2))+')';
+},60);
+setInterval(()=>{if(phase==='race'&&an&&ws.readyState===1)ws.send(JSON.stringify({t:'level',v:+smooth.toFixed(2)}))},130);
+setInterval(()=>{if(ws&&ws.readyState===1)ws.send('{"t":"hi"}')},20000);
+</script></body></html>
