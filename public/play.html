@@ -12,9 +12,11 @@ button{background:#ffc928;color:#0c2426;font-weight:800}button:disabled{opacity:
 #icon{font-size:110px;line-height:1.1;transform:scaleX(-1)}
 #fill{position:fixed;left:0;right:0;bottom:0;height:100%;background:#ff5a4f;transform:scaleY(0);transform-origin:bottom;transition:transform .1s linear}
 small{font-size:15px;color:#b9d3d0;line-height:1.4}[hidden]{display:none!important}
+#tm{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:10px}#tm b{grid-column:1/-1;font-size:18px}#tm button{padding:15px 6px;font-size:19px;border:4px solid transparent}#tm button[aria-pressed=true]{border-color:#fff}
 body.tug{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 </style></head><body><div id="fill"></div><main>
 <div id="icon" hidden></div><h1 id="h">Крик-гонка</h1><p id="p">Введите имя, его увидят на большом экране</p>
+<div id="tm" hidden><b>Выберите команду</b></div>
 <input id="name" maxlength="16" placeholder="Ваше имя" autocomplete="given-name" aria-label="Ваше имя">
 <button id="b">Включить микрофон</button>
 <small id="s">Звук не записывается. Телефон передаёт только громкость.</small></main>
@@ -36,7 +38,7 @@ async function motion(){
   addEventListener('devicemotion',onMove);await new Promise(r=>setTimeout(r,800));
   if(!moved){removeEventListener('devicemotion',onMove);throw 0}motionOk=true;
 }
-function ask(){if(busy)return;phase='';$('icon').hidden=true;$('fill').style.transform='scaleY(0)';$('b').hidden=$('b').disabled=$('s').hidden=false;label();say(game==='shake'?'Новая игра: тряси телефон':'Новая игра: крик-гонка','Нажмите кнопку, чтобы играть')}
+function ask(){if(busy)return;phase='';teams();$('icon').hidden=true;$('fill').style.transform='scaleY(0)';$('b').hidden=$('b').disabled=$('s').hidden=false;label();say(game==='shake'?'Новая игра: тряси телефон':'Новая игра: крик-гонка','Нажмите кнопку, чтобы играть')}
 let ws,ctx,an,buf,floor=-55,calibrated=false,phase='',stopped=false,smooth=0,lock,stream;
 const say=(h,p)=>{$('h').textContent=h;$('p').textContent=p||''};
 async function mic(){
@@ -69,20 +71,22 @@ $('b').onclick=async()=>{
   calibrated=true;busy=false;
   if(ws&&ws.readyState===1)onState(lastState);else connect();
 };
+[['Красные','🐎','#ff5a4f'],['Жёлтые','🐪','#ffc928'],['Синие','🐅','#4db5ff'],['Зелёные','🐓','#6fdc6a']].forEach((t,i)=>{const b=document.createElement('button');b.textContent=t[1]+' '+t[0];b.style.background=t[2];b.onclick=()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:'team',team:i}))};$('tm').append(b)});
+function teams(m){$('tm').hidden=!(m&&m.pick&&(m.phase==='lobby'||m.phase==='done'));if(m)$('tm').querySelectorAll('button').forEach((b,i)=>{b.hidden=i>=m.pick;b.setAttribute('aria-pressed',i===m.teamNo)})}
 document.addEventListener('pointerdown',()=>{if(game==='tug'&&phase==='race')taps.push(performance.now())});
 document.addEventListener('contextmenu',e=>{if(game==='tug')e.preventDefault()});
 let lastState;
-function onState(m){lastState=m;if(m.game!==game){game=m.game;smooth=0}if(!has())return ask();if(!m.ready){m.ready=true;ws.send('{"t":"ready"}')}show(m)}
+function onState(m){if(m.phase==='done'&&!m.place&&lastState&&lastState.phase==='done'){m.place=lastState.place;m.of=lastState.of}lastState=m;if(m.game!==game){game=m.game;smooth=0}if(!has())return ask();if(!m.ready){m.ready=true;ws.send('{"t":"ready"}')}show(m)}
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
   ws.onopen=()=>{ws.send(JSON.stringify({t:'join',code,key,name:$('name').value}));joined=true;if(has())ws.send('{"t":"ready"}')};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
-    if(m.t==='error'){stopped=true;say('Не получилось',m.text);if(stream)stream.getTracks().forEach(t=>t.stop());an=null;$('icon').hidden=true;$('fill').style.transform='scaleY(0)'}
+    if(m.t==='error'){stopped=true;teams();say('Не получилось',m.text);if(stream)stream.getTracks().forEach(t=>t.stop());an=null;$('icon').hidden=true;$('fill').style.transform='scaleY(0)'}
     if(m.t==='state')onState(m)};
-  ws.onclose=()=>{if(stopped)return;phase='';say('Связь пропала','Подключаюсь снова…');setTimeout(connect,1500)};
+  ws.onclose=()=>{if(stopped)return;phase='';teams();say('Связь пропала','Подключаюсь снова…');setTimeout(connect,1500)};
 }
 function show(m){
-  if(!m||!has())return;const sh=game==='shake',tg=game==='tug';label();$('b').hidden=$('name').hidden=true;phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
+  if(!m||!has())return;const sh=game==='shake',tg=game==='tug';label();$('b').hidden=$('name').hidden=true;teams(m);phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
   const who=m.team?'Ваша команда: '+m.team:m.name+', это ваш бегун';
   $('s').hidden=phase!=='lobby';
   if(phase==='lobby')say('Вы в игре!',who+(tg?'. Ждите старта, потом жмите на экран':sh?'. Потрясите для проверки и ждите старта':'. Проверьте голос и ждите старта'));
