@@ -17,6 +17,7 @@ button.go{background:var(--y);color:#0c2426;font-weight:800;font-size:min(2.2vw,
 #hostname{font-size:min(1.8vw,3.2vh);color:var(--y);outline:none}
 #hint{font-size:min(1.7vw,3vh);line-height:1.4;color:var(--sub)}
 #cnt{font-size:min(3vw,5.4vh);font-weight:800;color:var(--y)}
+#cnt em{font-style:normal;font-size:.7em;margin-left:1vw;white-space:nowrap}
 #list.many button{font-size:min(.95vw,1.7vh);padding:.4vh .5vw;border-width:1px;border-radius:6px}#list.many{gap:.6vh .35vw}
 #list{flex:1;min-height:0;overflow:auto;display:flex;flex-wrap:wrap;gap:1vh .7vw;align-content:flex-start}
 #list button{border-color:currentColor}#list .wait{opacity:.5}
@@ -49,8 +50,8 @@ button.go{background:var(--y);color:#0c2426;font-weight:800;font-size:min(2.2vw,
 <div class="right"><div><h1 id="title" contenteditable spellcheck="false">КРИК-ГОНКА</h1><div id="hostname" contenteditable spellcheck="false">Ведущий Бекболсун</div></div>
 <div id="hint">Наведите камеру телефона на QR-код, введите имя и разрешите микрофон</div><div id="cnt">В игре: 0</div><div id="list"></div>
 <div class="row"><span>Игра</span><button data-s="game:scream">Крик-гонка</button><button data-s="game:shake">Тряси телефон</button><button data-s="game:tug">Канат</button></div>
-<div class="row" id="mr"><span>Кто играет</span><button data-s="mode:solo">Каждый за себя</button><button data-s="mode:teams">Команды</button></div>
-<div class="row" id="tr"><span>Команд</span><button data-s="teams:2">2</button><button data-s="teams:3">3</button><button data-s="teams:4">4</button></div>
+<div class="row" id="mr"><span>Кто играет</span><button data-s="mode:solo">Каждый за себя</button><button data-s="mode:teams">Команды</button><div class="row" id="tr"><button data-s="teams:2">2</button><button data-s="teams:3">3</button><button data-s="teams:4">4</button></div></div>
+<div class="row" id="pr"><span>В команду</span><button data-s="pick:self">Выбирают сами</button><button data-s="pick:even">Поровну</button></div>
 <div class="row"><span>Дистанция</span><button data-s="length:10">Короткая</button><button data-s="length:20">Средняя</button><button data-s="length:35">Длинная</button></div>
 <div class="row"><button class="go" id="start">Старт</button><button id="fs">На весь экран</button></div></div></section>
 <section id="race" hidden><div class="top"><div id="call">Кричите громче!</div><div id="time"></div></div><div id="tracks"></div></section>
@@ -66,16 +67,18 @@ function beep(f,d,at=0){try{ac=ac||new AudioContext();const o=ac.createOscillato
 const tk=()=>'kg-title'+(game==='scream'?'':'-'+game);
 function setGame(g){game=g;const s=g==='shake',t=g==='tug';$('title').textContent=store.get(tk())??(t?'ПЕРЕТЯНИ КАНАТ':s?'ТРЯСИ ТЕЛЕФОН':'КРИК-ГОНКА');$('call').textContent=t?'Жмите быстрее!':s?'Трясите сильнее!':'Кричите громче!';$('hint').textContent='Наведите камеру телефона на QR-код, введите имя и '+(t?'ждите старта':s?'разрешите доступ к движению':'разрешите микрофон')}
 for(const k of ['title','hostname']){const v=store.get('kg-'+k);if(v!=null)$(k).textContent=v;$(k).oninput=()=>store.set(k==='title'?tk():'kg-'+k,$(k).textContent);$(k).onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();$(k).blur()}}}
-document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const[k,v]=b.dataset.s.split(':');go({t:'settings',[k]:k==='mode'||k==='game'?v:+v})});
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const[k,v]=b.dataset.s.split(':');go({t:'settings',[k]:isNaN(v)?v:+v})});
 $('start').onclick=$('again').onclick=()=>go({t:'start'});$('back').onclick=()=>go({t:'lobby'});
 $('fs').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
 document.onkeydown=e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();if(view!=='race')go({t:'start'})}};
 function lobby(m){
   if(m.phase==='lobby')see('lobby');if(m.game!==game)setGame(m.game);
   document.querySelectorAll('[data-s]').forEach(b=>{const[k,v]=b.dataset.s.split(':');b.setAttribute('aria-pressed',String(m[k])===v)});
-  $('mr').hidden=m.game==='tug';$('tr').hidden=m.mode!=='teams'||m.game==='tug';ready=m.players.filter(p=>p.ready).length;$('start').disabled=$('again').disabled=!ready;
+  $('mr').hidden=m.game==='tug';$('tr').hidden=m.mode!=='teams'||m.game==='tug';$('pr').hidden=m.mode!=='teams'&&m.game!=='tug';ready=m.players.filter(p=>p.ready).length;$('start').disabled=$('again').disabled=!ready;
   $('start').textContent=ready?'Старт ('+ready+')':'Ждём игроков';
-  $('cnt').textContent='В игре: '+ready;$('list').className=m.players.length>24?'many':'';
+  $('cnt').textContent='В игре: '+ready;
+  for(const n of ['Красные','Жёлтые','Синие','Зелёные']){const q=m.players.filter(p=>p.ready&&p.team===n);if(q[0]){const e=el('em','',q[0].icon+' '+q.length);e.style.color=q[0].color;$('cnt').append(e)}}
+  $('list').className=m.players.length>24?'many':'';
   $('list').replaceChildren(...m.players.map(p=>{const b=el('button',p.ready?'':'wait',p.icon+' '+p.name);b.style.color=p.color;b.title='Нажмите, чтобы убрать из игры';b.onclick=()=>{if(confirm('Убрать «'+p.name+'» из игры?'))go({t:'kick',id:p.id})};return b}));
 }
 function build(rs){
