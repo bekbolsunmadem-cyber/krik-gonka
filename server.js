@@ -42,7 +42,7 @@ const online = r => [...r.players.values()].filter(p => p.ws);
 function newRoom() {
   let code; do code = String(crypto.randomInt(1000, 10000)); while (rooms.has(code));
   const r = { code, token: crypto.randomBytes(16).toString('hex'), host: null, players: new Map(), phase: 'lobby',
-    game: 'scream', mode: 'teams', teams: 4, length: 20, racers: [], touched: Date.now(), n: 0 };
+    game: 'scream', mode: 'teams', pick: 'self', teams: 4, length: 20, racers: [], touched: Date.now(), n: 0 };
   rooms.set(code, r); return r;
 }
 // в командном режиме новичок попадает туда, где меньше людей
@@ -51,18 +51,24 @@ function smallestTeam(r) {
   online(r).forEach(p => { if (p.team >= 0 && p.team < tm(r)) c[p.team]++; });
   return c.indexOf(Math.min(...c));
 }
-function reteam(r) { online(r).forEach((p, i) => { p.team = i % tm(r); }); }
+// выбор гостя помним отдельно для 2, 3 и 4 команд, остальных раскладываем поровну
+function reteam(r) {
+  const k = tm(r), ps = online(r);
+  ps.forEach(p => { p.team = r.pick === 'self' && p.want[k] !== undefined ? p.want[k] : -1; });
+  ps.forEach(p => { if (p.team < 0) p.team = smallestTeam(r); });
+}
 function identity(r, p) {
   const t = TEAMS[p.team] || TEAMS[0];
   const x = md(r) === 'teams' ? { icon: t.icon, team: t.name, color: t.color } : { icon: p.icon, team: null, color: '#ffc928' };
   return { ...x, game: r.game, ready: p.ready };
 }
+const phone = (r, p) => ({ ...identity(r, p), teamNo: p.team, pick: md(r) === 'teams' && r.pick === 'self' ? tm(r) : 0 });
 function lobby(r) {
-  send(r.host, { t: 'lobby', phase: r.phase, game: r.game, mode: r.mode, teams: r.teams, length: r.length,
+  send(r.host, { t: 'lobby', phase: r.phase, game: r.game, pick: r.pick, mode: r.mode, teams: r.teams, length: r.length,
     players: online(r).map(p => ({ id: p.pub, name: p.name, ready: p.ready, ...identity(r, p) })) });
 }
 function tellPlayers(r, extra) {
-  online(r).forEach(p => send(p.ws, { t: 'state', phase: r.phase, name: p.name, ...identity(r, p), ...extra }));
+  online(r).forEach(p => send(p.ws, { t: 'state', phase: r.phase, name: p.name, ...phone(r, p), ...extra }));
 }
 function start(r) {
   const ready = online(r).filter(p => p.ready);
@@ -84,7 +90,7 @@ function finish(r) {
     loudest: md(r) === 'teams' && loud.length ? loud.join(', ') : null });
   online(r).forEach(p => {
     const place = rank.findIndex(x => x.id === (md(r) === 'teams' ? 't' + p.team : p.pub)) + 1;
-    send(p.ws, { t: 'state', phase: 'done', place, of: rank.length, name: p.name, ...identity(r, p) });
+    send(p.ws, { t: 'state', phase: 'done', place, of: rank.length, name: p.name, ...phone(r, p) });
   });
 }
 function step(r, now, dt) {
@@ -146,18 +152,22 @@ wss.on('connection', ws => {
       player = r.players.get(key);
       if (!player) {
         if (online(r).length >= MAX_PLAYERS) return send(ws, { t: 'error', text: 'Мест больше нет' });
-        player = { pub: 'p' + (++r.n), icon: ANIMALS[r.n % ANIMALS.length], team: smallestTeam(r), ready: false, level: 0, sum: 0, levelAt: 0 };
+        player = { pub: 'p' + (++r.n), icon: ANIMALS[r.n % ANIMALS.length], team: smallestTeam(r), ready: false, level: 0, sum: 0, levelAt: 0, want: {} };
         r.players.set(key, player);
       }
       if (player.kicked) { player = null; return send(ws, { t: 'error', text: 'Ведущий убрал вас из игры' }); }
       if (player.team >= tm(r)) player.team = smallestTeam(r);
       const prev = player.ws; player.ws = ws; if (prev && prev !== ws) prev.close();
       player.name = name; player.ready = false; room = r;
-      send(ws, { t: 'state', phase: r.phase, name, ...identity(r, player) }); lobby(r); return;
+      send(ws, { t: 'state', phase: r.phase, name, ...phone(r, player) }); lobby(r); return;
     }
     if (!room) return;
     if (player) {
       if (m.t === 'ready') { player.ready = true; lobby(room); }
+      if (m.t === 'team' && (room.phase === 'lobby' || room.phase === 'done') && Number.isInteger(m.team) && m.team >= 0 && m.team < phone(room, player).pick) {
+        player.team = player.want[tm(room)] = m.team;
+        send(ws, { t: 'state', phase: room.phase, name: player.name, ...phone(room, player) }); lobby(room);
+      }
       if (m.t === 'level' && room.phase === 'race') {
         const v = Number(m.v); if (!Number.isFinite(v)) return;
         player.level = Math.max(0, Math.min(1, v)); player.levelAt = Date.now();
@@ -172,7 +182,8 @@ wss.on('connection', ws => {
         if (m.mode === 'solo' || m.mode === 'teams') room.mode = m.mode;
         if ([2, 3, 4].includes(m.teams)) room.teams = m.teams;
         if ([10, 20, 35].includes(m.length)) room.length = m.length;
-        if (m.mode === 'teams' || m.teams) reteam(room);
+        if (m.pick === 'self' || m.pick === 'even') room.pick = m.pick;
+        if (m.mode === 'teams' || m.teams || m.pick) reteam(room);
         lobby(room); tellPlayers(room);
       }
       if (m.t === 'start') start(room);
