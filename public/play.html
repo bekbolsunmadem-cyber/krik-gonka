@@ -18,10 +18,22 @@ small{font-size:15px;color:#b9d3d0;line-height:1.4}[hidden]{display:none!importa
 <button id="b">Включить микрофон</button>
 <small id="s">Звук не записывается. Телефон передаёт только громкость.</small></main>
 <script>
+let game='scream',motionOk=false,shake=0,moved=false,typed=false,busy=false;
+const has=()=>game==='shake'?motionOk:!!an&&calibrated;
 const $=i=>document.getElementById(i),code=location.pathname.split('/').pop();
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 let key=store.get('kg-key');if(!key){key=Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);store.set('kg-key',key)}
-$('name').value=store.get('kg-name')||'';
+$('name').value=store.get('kg-name')||'';$('name').oninput=()=>typed=true;
+function label(){const s=game==='shake';$('b').textContent=s?'Войти в игру':'Включить микрофон';$('s').textContent=s?'Держите телефон крепко, чтобы он не вылетел из рук.':'Звук не записывается. Телефон передаёт только громкость.'}
+fetch('/game/'+code).then(r=>r.json()).then(g=>{game=g.game;label();if(game==='shake'){$('h').textContent='Тряси телефон';if($('name').value&&sessionStorage.getItem('kg-go')){$('name').hidden=true;$('p').textContent=$('name').value+', всё готово. Нажмите кнопку и разрешите доступ к движению'}}}).catch(()=>{});
+function onMove(e){const a=e.acceleration,g=e.accelerationIncludingGravity;let v;if(a&&a.x!=null)v=Math.hypot(a.x,a.y,a.z);else if(g&&g.x!=null)v=Math.abs(Math.hypot(g.x,g.y,g.z)-9.81);else return;moved=true;shake+=(v-shake)*.15}
+async function motion(){
+  if(motionOk)return;const D=window.DeviceMotionEvent;if(!D)throw 0;
+  if(D.requestPermission)try{await D.requestPermission()}catch{}
+  addEventListener('devicemotion',onMove);await new Promise(r=>setTimeout(r,800));
+  if(!moved){removeEventListener('devicemotion',onMove);throw 0}motionOk=true;
+}
+function ask(){if(busy)return;phase='';$('icon').hidden=true;$('fill').style.transform='scaleY(0)';$('b').hidden=$('b').disabled=$('s').hidden=false;label();say(game==='shake'?'Новая игра: тряси телефон':'Новая игра: крик-гонка','Нажмите кнопку, чтобы играть')}
 let ws,ctx,an,buf,floor=-55,calibrated=false,phase='',stopped=false,smooth=0,lock,stream;
 const say=(h,p)=>{$('h').textContent=h;$('p').textContent=p||''};
 async function mic(){
@@ -29,47 +41,56 @@ async function mic(){
   const src=ctx.createMediaStreamSource(stream);an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);src.connect(an);
   stream.getAudioTracks()[0].onended=()=>micLost();
 }
-function micLost(){an=null;if(stopped)return;$('b').hidden=false;$('b').disabled=false;$('b').textContent='Включить микрофон снова';say('Микрофон отключился','Нажмите кнопку, чтобы вернуться в игру')}
+function micLost(){an=null;calibrated=false;if(stopped||game==='shake')return;$('b').hidden=false;$('b').disabled=false;$('b').textContent='Включить микрофон снова';say('Микрофон отключился','Нажмите кнопку, чтобы вернуться в игру')}
 function db(){an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;return 20*Math.log10(Math.sqrt(s/buf.length)+1e-6)}
 async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&an){awake();ctx.resume()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&has()){awake();if(ctx)ctx.resume()}});
 $('b').onclick=async()=>{
   const name=$('name').value.trim();if(!name){$('name').focus();$('p').textContent='Сначала напишите имя';return}
   store.set('kg-name',name);$('b').disabled=true;
+  if(game==='shake'){
+    // на iPhone встряска после набора текста предлагает «Отменить ввод», перезагрузка это убирает
+    if(typed&&store.get('kg-name')===name){try{sessionStorage.setItem('kg-go','1');location.reload();return}catch{}}
+    busy=true;try{await motion()}catch(e){busy=false;say('Датчик движения не включился','Откройте страницу в Safari или Chrome и разрешите доступ к движению. Если отказали случайно, закройте вкладку и отсканируйте QR снова');$('b').disabled=false;$('b').textContent='Попробовать ещё раз';return}
+    busy=false;$('name').hidden=$('b').hidden=true;awake();
+    if(ws&&ws.readyState===1)onState(lastState);else connect();return;
+  }
   if(!navigator.mediaDevices){say('Браузер не даёт микрофон','Откройте ссылку в Safari или Chrome, а не внутри другого приложения');$('b').disabled=false;return}
   try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();ctx.resume();await mic()}
   catch(e){say('Нет доступа к микрофону','Разрешите микрофон для этого сайта в настройках браузера, затем обновите страницу');$('b').disabled=false;$('b').textContent='Попробовать ещё раз';return}
-  $('name').hidden=$('b').hidden=true;awake();
+  busy=true;$('name').hidden=$('b').hidden=true;awake();
   say('Тихо…','Две секунды молчим, настраиваю микрофон');
   const a=[];await new Promise(r=>{const i=setInterval(()=>{if(an)a.push(db())},60);setTimeout(()=>{clearInterval(i);r()},1800)});
   a.sort((x,y)=>x-y);floor=Math.max(-65,Math.min(-32,a[Math.floor(a.length/2)]||-55));
-  calibrated=true;
-  if(ws&&ws.readyState===1)ws.send('{"t":"ready"}'),show(lastState);else connect();
+  calibrated=true;busy=false;
+  if(ws&&ws.readyState===1)onState(lastState);else connect();
 };
 let lastState;
+function onState(m){lastState=m;if(m.game!==game){game=m.game;smooth=0}if(!has())return ask();if(!m.ready){m.ready=true;ws.send('{"t":"ready"}')}show(m)}
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
-  ws.onopen=()=>{ws.send(JSON.stringify({t:'join',code,key,name:$('name').value}));if(calibrated)ws.send('{"t":"ready"}')};
+  ws.onopen=()=>{ws.send(JSON.stringify({t:'join',code,key,name:$('name').value}));if(has())ws.send('{"t":"ready"}')};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.t==='error'){stopped=true;say('Не получилось',m.text);if(stream)stream.getTracks().forEach(t=>t.stop());an=null;$('icon').hidden=true;$('fill').style.transform='scaleY(0)'}
-    if(m.t==='state'){lastState=m;show(m)}};
+    if(m.t==='state')onState(m)};
   ws.onclose=()=>{if(stopped)return;phase='';say('Связь пропала','Подключаюсь снова…');setTimeout(connect,1500)};
 }
 function show(m){
-  if(!m||!an)return;phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
+  if(!m||!has())return;const sh=game==='shake';label();phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
   const who=m.team?'Ваша команда: '+m.team:m.name+', это ваш бегун';
   $('s').hidden=phase!=='lobby';
-  if(phase==='lobby')say('Вы в игре!',who+'. Проверьте голос и ждите старта');
-  if(phase==='countdown')say('Приготовьтесь','Держите телефон в 20 см от лица');
-  if(phase==='race')say('КРИЧИ!','Чем громче, тем быстрее');
+  if(phase==='lobby')say('Вы в игре!',who+(sh?'. Потрясите для проверки и ждите старта':'. Проверьте голос и ждите старта'));
+  if(phase==='countdown')say('Приготовьтесь',sh?'Возьмите телефон крепко, лучше двумя руками':'Держите телефон в 20 см от лица');
+  if(phase==='race')say(sh?'ТРЯСИ!':'КРИЧИ!',sh?'Чем сильнее, тем выше ракета':'Чем громче, тем быстрее');
   if(phase==='done')say(m.place===1?'Победа!':m.place?m.place+' место из '+m.of:'Гонка окончена','Не закрывайте страницу, может быть реванш');
   if((phase==='countdown'||phase==='race')&&navigator.vibrate)navigator.vibrate(phase==='race'?300:80);
 }
 setInterval(()=>{
-  if(!an)return;if(ctx.state!=='running')ctx.resume();
-  const lo=Math.max(floor+10,-42),v=Math.max(0,Math.min(1,(db()-lo)/(-8-lo)));
+  let v;if(game==='shake'){if(!motionOk)return;v=(shake-4)/22}
+  else{if(!an)return;if(ctx.state!=='running')ctx.resume();const lo=Math.max(floor+10,-42);v=(db()-lo)/(-8-lo)}
+  v=Math.max(0,Math.min(1,v));
   smooth+=(v-smooth)*.6;$('fill').style.transform='scaleY('+(phase==='done'?0:smooth.toFixed(2))+')';
 },60);
-setInterval(()=>{if(phase==='race'&&an&&ws.readyState===1)ws.send(JSON.stringify({t:'level',v:+smooth.toFixed(2)}))},130);
+setInterval(()=>{if(phase==='race'&&has()&&ws.readyState===1)ws.send(JSON.stringify({t:'level',v:+smooth.toFixed(2)}))},130);
 setInterval(()=>{if(ws&&ws.readyState===1)ws.send('{"t":"hi"}')},20000);
 </script></body></html>
