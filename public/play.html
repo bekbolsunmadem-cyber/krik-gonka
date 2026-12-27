@@ -12,20 +12,23 @@ button{background:#ffc928;color:#0c2426;font-weight:800}button:disabled{opacity:
 #icon{font-size:110px;line-height:1.1;transform:scaleX(-1)}
 #fill{position:fixed;left:0;right:0;bottom:0;height:100%;background:#ff5a4f;transform:scaleY(0);transform-origin:bottom;transition:transform .1s linear}
 small{font-size:15px;color:#b9d3d0;line-height:1.4}[hidden]{display:none!important}
+body.tug{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 </style></head><body><div id="fill"></div><main>
 <div id="icon" hidden></div><h1 id="h">Крик-гонка</h1><p id="p">Введите имя, его увидят на большом экране</p>
 <input id="name" maxlength="16" placeholder="Ваше имя" autocomplete="given-name" aria-label="Ваше имя">
 <button id="b">Включить микрофон</button>
 <small id="s">Звук не записывается. Телефон передаёт только громкость.</small></main>
 <script>
-let game='scream',motionOk=false,shake=0,moved=false,typed=false,busy=false;
-const has=()=>game==='shake'?motionOk:!!an&&calibrated;
+let joined=false,taps=[],game='scream',motionOk=false,shake=0,moved=false,typed=false,busy=false;
+const has=()=>game==='tug'?joined:game==='shake'?motionOk:!!an&&calibrated;
 const $=i=>document.getElementById(i),code=location.pathname.split('/').pop();
 const store={get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
 let key=store.get('kg-key');if(!key){key=Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);store.set('kg-key',key)}
 $('name').value=store.get('kg-name')||'';$('name').oninput=()=>typed=true;
-function label(){const s=game==='shake';$('b').textContent=s?'Войти в игру':'Включить микрофон';$('s').textContent=s?'Держите телефон крепко, чтобы он не вылетел из рук.':'Звук не записывается. Телефон передаёт только громкость.'}
-fetch('/game/'+code).then(r=>r.json()).then(g=>{game=g.game;label();if(game==='shake'){$('h').textContent='Тряси телефон';if($('name').value&&sessionStorage.getItem('kg-go')){$('name').hidden=true;$('p').textContent=$('name').value+', всё готово. Нажмите кнопку и разрешите доступ к движению'}}}).catch(()=>{});
+function label(){const s=game==='shake',t=game==='tug';document.body.className=game;$('b').textContent=s||t?'Войти в игру':'Включить микрофон';$('s').textContent=t?'Канат тянем пальцами: жмите на экран как можно быстрее.':s?'Держите телефон крепко, чтобы он не вылетел из рук.':'Звук не записывается. Телефон передаёт только громкость.'}
+fetch('/game/'+code).then(r=>r.json()).then(g=>{game=g.game;label();if(game==='tug')$('h').textContent='Перетягивание каната';if(game==='shake'){$('h').textContent='Тряси телефон';if($('name').value&&sessionStorage.getItem('kg-go')){$('name').hidden=true;$('p').textContent=$('name').value+', всё готово. Нажмите кнопку и разрешите доступ к движению'}}}).catch(()=>{});
+// пока гость не вошёл, следим, не сменил ли ведущий игру
+setInterval(()=>{if(!ws&&!busy&&!stopped)fetch('/game/'+code).then(r=>r.json()).then(g=>{if(g.game===game||ws||busy)return;game=g.game;label();$('b').disabled=false;say({tug:'Перетягивание каната',shake:'Тряси телефон',scream:'Крик-гонка'}[game],'Введите имя и заходите в игру')}).catch(()=>{})},4000);
 function onMove(e){const a=e.acceleration,g=e.accelerationIncludingGravity;let v;if(a&&a.x!=null)v=Math.hypot(a.x,a.y,a.z);else if(g&&g.x!=null)v=Math.abs(Math.hypot(g.x,g.y,g.z)-9.81);else return;moved=true;shake+=(v-shake)*.15}
 async function motion(){
   if(motionOk)return;const D=window.DeviceMotionEvent;if(!D)throw 0;
@@ -41,13 +44,14 @@ async function mic(){
   const src=ctx.createMediaStreamSource(stream);an=ctx.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);src.connect(an);
   stream.getAudioTracks()[0].onended=()=>micLost();
 }
-function micLost(){an=null;calibrated=false;if(stopped||game==='shake')return;$('b').hidden=false;$('b').disabled=false;$('b').textContent='Включить микрофон снова';say('Микрофон отключился','Нажмите кнопку, чтобы вернуться в игру')}
+function micLost(){an=null;calibrated=false;if(stopped||game!=='scream')return;$('b').hidden=false;$('b').disabled=false;$('b').textContent='Включить микрофон снова';say('Микрофон отключился','Нажмите кнопку, чтобы вернуться в игру')}
 function db(){an.getFloatTimeDomainData(buf);let s=0;for(const v of buf)s+=v*v;return 20*Math.log10(Math.sqrt(s/buf.length)+1e-6)}
 async function awake(){try{lock=await navigator.wakeLock.request('screen')}catch{}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&has()){awake();if(ctx)ctx.resume()}});
 $('b').onclick=async()=>{
   const name=$('name').value.trim();if(!name){$('name').focus();$('p').textContent='Сначала напишите имя';return}
   store.set('kg-name',name);$('b').disabled=true;
+  if(game==='tug'){$('name').hidden=$('b').hidden=true;awake();connect();return}
   if(game==='shake'){
     // на iPhone встряска после набора текста предлагает «Отменить ввод», перезагрузка это убирает
     if(typed&&store.get('kg-name')===name){try{sessionStorage.setItem('kg-go','1');location.reload();return}catch{}}
@@ -65,28 +69,31 @@ $('b').onclick=async()=>{
   calibrated=true;busy=false;
   if(ws&&ws.readyState===1)onState(lastState);else connect();
 };
+document.addEventListener('pointerdown',()=>{if(game==='tug'&&phase==='race')taps.push(performance.now())});
+document.addEventListener('contextmenu',e=>{if(game==='tug')e.preventDefault()});
 let lastState;
 function onState(m){lastState=m;if(m.game!==game){game=m.game;smooth=0}if(!has())return ask();if(!m.ready){m.ready=true;ws.send('{"t":"ready"}')}show(m)}
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
-  ws.onopen=()=>{ws.send(JSON.stringify({t:'join',code,key,name:$('name').value}));if(has())ws.send('{"t":"ready"}')};
+  ws.onopen=()=>{ws.send(JSON.stringify({t:'join',code,key,name:$('name').value}));joined=true;if(has())ws.send('{"t":"ready"}')};
   ws.onmessage=e=>{const m=JSON.parse(e.data);
     if(m.t==='error'){stopped=true;say('Не получилось',m.text);if(stream)stream.getTracks().forEach(t=>t.stop());an=null;$('icon').hidden=true;$('fill').style.transform='scaleY(0)'}
     if(m.t==='state')onState(m)};
   ws.onclose=()=>{if(stopped)return;phase='';say('Связь пропала','Подключаюсь снова…');setTimeout(connect,1500)};
 }
 function show(m){
-  if(!m||!has())return;const sh=game==='shake';label();phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
+  if(!m||!has())return;const sh=game==='shake',tg=game==='tug';label();$('b').hidden=$('name').hidden=true;phase=m.phase;$('icon').hidden=false;$('icon').textContent=m.icon;$('fill').style.background=m.team?m.color:'#ff5a4f';
   const who=m.team?'Ваша команда: '+m.team:m.name+', это ваш бегун';
   $('s').hidden=phase!=='lobby';
-  if(phase==='lobby')say('Вы в игре!',who+(sh?'. Потрясите для проверки и ждите старта':'. Проверьте голос и ждите старта'));
-  if(phase==='countdown')say('Приготовьтесь',sh?'Возьмите телефон крепко, лучше двумя руками':'Держите телефон в 20 см от лица');
-  if(phase==='race')say(sh?'ТРЯСИ!':'КРИЧИ!',sh?'Чем сильнее, тем выше ракета':'Чем громче, тем быстрее');
+  if(phase==='lobby')say('Вы в игре!',who+(tg?'. Ждите старта, потом жмите на экран':sh?'. Потрясите для проверки и ждите старта':'. Проверьте голос и ждите старта'));
+  if(phase==='countdown')say('Приготовьтесь',tg?'Готовьте пальцы, жать можно по всему экрану':sh?'Возьмите телефон крепко, лучше двумя руками':'Держите телефон в 20 см от лица');
+  if(phase==='race')say(tg?'ЖМИ!':sh?'ТРЯСИ!':'КРИЧИ!',tg?'Чем быстрее, тем сильнее тянете':sh?'Чем сильнее, тем выше ракета':'Чем громче, тем быстрее');
   if(phase==='done')say(m.place===1?'Победа!':m.place?m.place+' место из '+m.of:'Гонка окончена','Не закрывайте страницу, может быть реванш');
   if((phase==='countdown'||phase==='race')&&navigator.vibrate)navigator.vibrate(phase==='race'?300:80);
 }
 setInterval(()=>{
-  let v;if(game==='shake'){if(!motionOk)return;v=(shake-4)/22}
+  let v;if(game==='tug'){const n=performance.now();taps=taps.filter(t=>n-t<1000);v=taps.length/12}
+  else if(game==='shake'){if(!motionOk)return;v=(shake-4)/22}
   else{if(!an)return;if(ctx.state!=='running')ctx.resume();const lo=Math.max(floor+10,-42);v=(db()-lo)/(-8-lo)}
   v=Math.max(0,Math.min(1,v));
   smooth+=(v-smooth)*.6;$('fill').style.transform='scaleY('+(phase==='done'?0:smooth.toFixed(2))+')';
