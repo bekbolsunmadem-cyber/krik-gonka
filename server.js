@@ -10,6 +10,8 @@ const TEAMS = [
   { name: 'Синие', color: '#4db5ff', icon: '🐅' }, { name: 'Зелёные', color: '#6fdc6a', icon: '🐓' }
 ];
 const rooms = new Map();
+// канат всегда тянут две команды, остальные игры берут настройки ведущего
+const tm = r => r.game === 'tug' ? 2 : r.teams, md = r => r.game === 'tug' ? 'teams' : r.mode;
 const page = f => fs.readFileSync(path.join(__dirname, 'public', f));
 const PAGES = { screen: page('screen.html'), play: page('play.html') };
 
@@ -45,14 +47,14 @@ function newRoom() {
 }
 // в командном режиме новичок попадает туда, где меньше людей
 function smallestTeam(r) {
-  const c = Array(r.teams).fill(0);
-  online(r).forEach(p => { if (p.team >= 0 && p.team < r.teams) c[p.team]++; });
+  const c = Array(tm(r)).fill(0);
+  online(r).forEach(p => { if (p.team >= 0 && p.team < tm(r)) c[p.team]++; });
   return c.indexOf(Math.min(...c));
 }
-function reteam(r) { online(r).forEach((p, i) => { p.team = i % r.teams; }); }
+function reteam(r) { online(r).forEach((p, i) => { p.team = i % tm(r); }); }
 function identity(r, p) {
   const t = TEAMS[p.team] || TEAMS[0];
-  const x = r.mode === 'teams' ? { icon: t.icon, team: t.name, color: t.color } : { icon: p.icon, team: null, color: '#ffc928' };
+  const x = md(r) === 'teams' ? { icon: t.icon, team: t.name, color: t.color } : { icon: p.icon, team: null, color: '#ffc928' };
   return { ...x, game: r.game, ready: p.ready };
 }
 function lobby(r) {
@@ -65,23 +67,23 @@ function tellPlayers(r, extra) {
 function start(r) {
   const ready = online(r).filter(p => p.ready);
   if (!ready.length || (r.phase !== 'lobby' && r.phase !== 'done')) return;
-  if (r.mode === 'teams') {
-    r.racers = TEAMS.slice(0, r.teams).map((t, i) => ({ id: 't' + i, team: i, name: t.name, icon: t.icon, color: t.color }))
-      .filter(x => ready.some(p => p.team === x.team));
+  if (md(r) === 'teams') {
+    r.racers = TEAMS.slice(0, tm(r)).map((t, i) => ({ id: 't' + i, team: i, name: t.name, icon: t.icon, color: t.color }))
+      .filter(x => r.game === 'tug' || ready.some(p => p.team === x.team));
   } else r.racers = ready.map(p => ({ id: p.pub, name: p.name, icon: p.icon, color: '#ffc928' }));
   r.racers.forEach(x => { x.pos = 0; x.level = 0; x.finish = 0; if (r.game === 'shake') x.icon = '🚀'; });
   ready.forEach(p => { p.level = 0; p.sum = 0; });
-  r.phase = 'countdown'; r.goAt = Date.now() + 4000; r.endAt = 0;
-  send(r.host, { t: 'countdown', racers: r.racers }); tellPlayers(r);
+  r.phase = 'countdown'; r.rope = 0; r.goAt = Date.now() + 4000; r.endAt = 0;
+  send(r.host, { t: 'countdown', game: r.game, racers: r.racers }); tellPlayers(r);
 }
 function finish(r) {
   r.phase = 'done';
   const rank = [...r.racers].sort((a, b) => (a.finish || Infinity) - (b.finish || Infinity) || b.pos - a.pos);
   const loud = online(r).filter(p => p.sum).sort((a, b) => b.sum - a.sum).slice(0, 3).map(p => p.name);
   send(r.host, { t: 'done', rank: rank.map(x => ({ name: x.name, icon: x.icon, color: x.color, pos: Math.round(x.pos) })),
-    loudest: r.mode === 'teams' && loud.length ? loud.join(', ') : null });
+    loudest: md(r) === 'teams' && loud.length ? loud.join(', ') : null });
   online(r).forEach(p => {
-    const place = rank.findIndex(x => x.id === (r.mode === 'teams' ? 't' + p.team : p.pub)) + 1;
+    const place = rank.findIndex(x => x.id === (md(r) === 'teams' ? 't' + p.team : p.pub)) + 1;
     send(p.ws, { t: 'state', phase: 'done', place, of: rank.length, name: p.name, ...identity(r, p) });
   });
 }
@@ -95,10 +97,17 @@ function step(r, now, dt) {
       const m = ps.filter(p => p.ready && p.team === x.team);
       x.level = m.length ? m.reduce((s, p) => s + p.level, 0) / m.length : 0; // среднее: размер команды не даёт форы
     } else { const p = ps.find(p => p.pub === x.id); x.level = p ? p.level : 0; }
-    if (!x.finish) { x.pos = Math.min(100, x.pos + x.level * dt * 100 / r.length); if (x.pos >= 100) x.finish = now; }
+    if (r.game !== 'tug' && !x.finish) { x.pos = Math.min(100, x.pos + x.level * dt * 100 / r.length); if (x.pos >= 100) x.finish = now; }
+  }
+  if (r.game === 'tug') {
+    const [a, b] = r.racers, d = b.level - a.level;
+    if (!a.finish && !b.finish) r.rope = Math.max(-100, Math.min(100, r.rope + d / (Math.abs(d) + 0.15) * dt * 250 / r.length));
+    a.pos = r.rope ? 50 - r.rope / 2 : 0; b.pos = r.rope ? 50 + r.rope / 2 : 0;
+    if (r.rope <= -100) a.finish = a.finish || now;
+    if (r.rope >= 100) b.finish = b.finish || now;
   }
   const done = r.racers.filter(x => x.finish).length;
-  if (done && !r.endAt) r.endAt = now + 6000;
+  if (done && !r.endAt) r.endAt = now + (r.game === 'tug' ? 800 : 6000);
   send(r.host, { t: 'tick', left: Math.max(0, Math.ceil((r.startAt + 60000 - now) / 1000)),
     r: r.racers.map(x => [x.id, +x.pos.toFixed(1), +x.level.toFixed(2), x.finish ? 1 : 0]) });
   if (done === r.racers.length || (r.endAt && now >= r.endAt) || now - r.startAt > 60000) finish(r);
@@ -125,7 +134,7 @@ wss.on('connection', ws => {
       else { if (rooms.size >= MAX_ROOMS) return send(ws, { t: 'error', text: 'Сервер занят, попробуйте позже' }); room = newRoom(); }
       isHost = true; const prev = room.host; room.host = ws; if (prev && prev !== ws) { send(prev, { t: 'replaced' }); prev.close(); }
       send(ws, { t: 'room', code: room.code, token: room.token });
-      if (room.phase === 'race' || room.phase === 'countdown') { send(ws, { t: 'countdown', racers: room.racers }); if (room.phase === 'race') send(ws, { t: 'go' }); }
+      if (room.phase === 'race' || room.phase === 'countdown') { send(ws, { t: 'countdown', game: room.game, racers: room.racers }); if (room.phase === 'race') send(ws, { t: 'go' }); }
       else { room.phase = 'lobby'; lobby(room); }
       return;
     }
@@ -141,7 +150,7 @@ wss.on('connection', ws => {
         r.players.set(key, player);
       }
       if (player.kicked) { player = null; return send(ws, { t: 'error', text: 'Ведущий убрал вас из игры' }); }
-      if (player.team >= r.teams) player.team = smallestTeam(r);
+      if (player.team >= tm(r)) player.team = smallestTeam(r);
       const prev = player.ws; player.ws = ws; if (prev && prev !== ws) prev.close();
       player.name = name; player.ready = false; room = r;
       send(ws, { t: 'state', phase: r.phase, name, ...identity(r, player) }); lobby(r); return;
@@ -156,8 +165,9 @@ wss.on('connection', ws => {
     } else if (isHost && room.host === ws) {
       const idle = room.phase === 'lobby' || room.phase === 'done';
       if (m.t === 'settings' && idle) {
-        if ((m.game === 'scream' || m.game === 'shake') && m.game !== room.game) {
-          room.game = m.game; room.phase = 'lobby'; room.players.forEach(p => { p.ready = false; }); // телефон подтвердит готовность, когда включит нужный датчик
+        if (['scream', 'shake', 'tug'].includes(m.game) && m.game !== room.game) {
+          const was = tm(room); room.game = m.game; if (was !== tm(room)) reteam(room);
+          room.phase = 'lobby'; room.players.forEach(p => { p.ready = false; }); // телефон подтвердит готовность, когда включит нужный датчик
         }
         if (m.mode === 'solo' || m.mode === 'teams') room.mode = m.mode;
         if ([2, 3, 4].includes(m.teams)) room.teams = m.teams;
