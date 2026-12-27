@@ -32,6 +32,13 @@ button.go{background:var(--y);color:#0c2426;font-weight:800;font-size:min(2.2vw,
 #tracks.up .lane{top:0;bottom:0;right:auto;padding:0 .4vw}#tracks.up .tr{margin:0;height:calc(100% - 7vh);border:0;border-top:1.2vh solid #fff8e7;border-image:none;border-radius:0 0 10px 10px}
 #tracks.up .trail{inset:auto 0 0 0;width:auto;height:0;border-radius:0 0 10px 10px;transition:height .12s linear}#tracks.up .run{top:auto;left:0;right:0;justify-content:center;transition:bottom .12s linear;bottom:0}
 #tracks.up .nm{top:auto;width:100%;height:6.5vh;justify-content:center;text-align:center}
+.sd{position:absolute;top:3vh;width:40vw;font-size:min(4vw,7vh)}.s0{left:0}.s1{right:0;text-align:right}
+.pw{height:3vh;background:var(--deep);border-radius:9px;overflow:hidden;margin-top:1.5vh}.pw div{height:100%;transform:scaleX(0);transform-origin:left;transition:transform .15s}.s1 .pw div{transform-origin:right}
+.gl{position:absolute;top:32vh;height:36vh;width:.6vw;border-radius:9px}.g0{left:calc(50% - 14.3vw)}.g1{left:calc(50% + 13.7vw)}
+.rp{position:absolute;left:50%;top:50vh;width:0;height:0;transition:transform .12s linear}
+.rp:before{content:'';position:absolute;left:-21vw;width:42vw;top:-1vh;height:2vh;border-radius:9px;background:repeating-linear-gradient(60deg,#d9b07a 0 1vw,#a87b45 1vw 1.5vw)}
+.kn{position:absolute;left:-.9vw;top:-8vh;width:1.8vw;height:16vh;border-radius:9px;background:#fff8e7}
+.pl{position:absolute;top:-3.4vw;display:flex;font-size:5vw;line-height:1.2;transition:transform .15s}.pl i{font-style:normal}.p0{right:19vw}.p1{left:19vw}.p1 i{transform:scaleX(-1)}
 #count{position:fixed;inset:0;background:#082a2de6;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:38vh;color:var(--y);z-index:3;text-align:center}
 #done{flex-direction:column;align-items:center;justify-content:center;gap:3vh;text-align:center}
 #win{font-size:min(6vw,11vh);font-weight:800;color:var(--y);line-height:1.1}#wi{font-size:22vh;line-height:1.1;transform:scaleX(-1)}
@@ -41,8 +48,8 @@ button.go{background:var(--y);color:#0c2426;font-weight:800;font-size:min(2.2vw,
 <section id="lobby"><div class="left"><img id="qr" alt="QR-код для входа в игру"><div id="link"></div></div>
 <div class="right"><div><h1 id="title" contenteditable spellcheck="false">КРИК-ГОНКА</h1><div id="hostname" contenteditable spellcheck="false">Ведущий Бекболсун</div></div>
 <div id="hint">Наведите камеру телефона на QR-код, введите имя и разрешите микрофон</div><div id="cnt">В игре: 0</div><div id="list"></div>
-<div class="row"><span>Игра</span><button data-s="game:scream">Крик-гонка</button><button data-s="game:shake">Тряси телефон</button></div>
-<div class="row"><span>Кто играет</span><button data-s="mode:solo">Каждый за себя</button><button data-s="mode:teams">Команды</button></div>
+<div class="row"><span>Игра</span><button data-s="game:scream">Крик-гонка</button><button data-s="game:shake">Тряси телефон</button><button data-s="game:tug">Канат</button></div>
+<div class="row" id="mr"><span>Кто играет</span><button data-s="mode:solo">Каждый за себя</button><button data-s="mode:teams">Команды</button></div>
 <div class="row" id="tr"><span>Команд</span><button data-s="teams:2">2</button><button data-s="teams:3">3</button><button data-s="teams:4">4</button></div>
 <div class="row"><span>Дистанция</span><button data-s="length:10">Короткая</button><button data-s="length:20">Средняя</button><button data-s="length:35">Длинная</button></div>
 <div class="row"><button class="go" id="start">Старт</button><button id="fs">На весь экран</button></div></div></section>
@@ -56,8 +63,8 @@ const go=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 function see(v){view=v;for(const s of ['lobby','race','done'])$(s).hidden=s!==v}
 function beep(f,d,at=0){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.type='triangle';o.frequency.value=f;o.connect(g).connect(ac.destination);const t=ac.currentTime+at;g.gain.setValueAtTime(.3,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.start(t);o.stop(t+d)}catch{}}
-const tk=()=>game==='shake'?'kg-title-shake':'kg-title';
-function setGame(g){game=g;const s=g==='shake';$('title').textContent=store.get(tk())??(s?'ТРЯСИ ТЕЛЕФОН':'КРИК-ГОНКА');$('call').textContent=s?'Трясите сильнее!':'Кричите громче!';$('hint').textContent='Наведите камеру телефона на QR-код, введите имя и разрешите '+(s?'доступ к движению':'микрофон')}
+const tk=()=>'kg-title'+(game==='scream'?'':'-'+game);
+function setGame(g){game=g;const s=g==='shake',t=g==='tug';$('title').textContent=store.get(tk())??(t?'ПЕРЕТЯНИ КАНАТ':s?'ТРЯСИ ТЕЛЕФОН':'КРИК-ГОНКА');$('call').textContent=t?'Жмите быстрее!':s?'Трясите сильнее!':'Кричите громче!';$('hint').textContent='Наведите камеру телефона на QR-код, введите имя и '+(t?'ждите старта':s?'разрешите доступ к движению':'разрешите микрофон')}
 for(const k of ['title','hostname']){const v=store.get('kg-'+k);if(v!=null)$(k).textContent=v;$(k).oninput=()=>store.set(k==='title'?tk():'kg-'+k,$(k).textContent);$(k).onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();$(k).blur()}}}
 document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const[k,v]=b.dataset.s.split(':');go({t:'settings',[k]:k==='mode'||k==='game'?v:+v})});
 $('start').onclick=$('again').onclick=()=>go({t:'start'});$('back').onclick=()=>go({t:'lobby'});
@@ -66,29 +73,37 @@ document.onkeydown=e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preve
 function lobby(m){
   if(m.phase==='lobby')see('lobby');if(m.game!==game)setGame(m.game);
   document.querySelectorAll('[data-s]').forEach(b=>{const[k,v]=b.dataset.s.split(':');b.setAttribute('aria-pressed',String(m[k])===v)});
-  $('tr').hidden=m.mode!=='teams';ready=m.players.filter(p=>p.ready).length;$('start').disabled=$('again').disabled=!ready;
+  $('mr').hidden=m.game==='tug';$('tr').hidden=m.mode!=='teams'||m.game==='tug';ready=m.players.filter(p=>p.ready).length;$('start').disabled=$('again').disabled=!ready;
   $('start').textContent=ready?'Старт ('+ready+')':'Ждём игроков';
   $('cnt').textContent='В игре: '+ready;$('list').className=m.players.length>24?'many':'';
   $('list').replaceChildren(...m.players.map(p=>{const b=el('button',p.ready?'':'wait',p.icon+' '+p.name);b.style.color=p.color;b.title='Нажмите, чтобы убрать из игры';b.onclick=()=>{if(confirm('Убрать «'+p.name+'» из игры?'))go({t:'kick',id:p.id})};return b}));
 }
 function build(rs){
-  const up=rs[0]&&rs[0].icon==='🚀';$('tracks').className=up?'up':'';if(up!==(game==='shake'))setGame(up?'shake':'scream');
+  const up=game==='shake';$('tracks').className=up?'up':'';if(game==='tug')return buildTug(rs);
   lanes={};$('tracks').replaceChildren();const n=Math.min(rs.length,SHOW),h=Math.min(100/n,34);
   rs.forEach((r,i)=>{const l=el('div','lane'),d=el('div','tr'),t=el('div','trail'),run=el('div','run'),ic=el('i','',r.icon),nm=el('div','nm',r.name);
     const px=`min(${(h*.55).toFixed(1)}vh,12vw)`;l.style.height=h+'%';l.style.top=0;l.style.transform=`translateY(${i*100}%)`;l.hidden=i>=SHOW;
     t.style.background=r.color;ic.style.fontSize=px;nm.style.fontSize=`min(${(h*.3).toFixed(1)}vh,1.7vw)`;if(up){const w=100/n;l.style.height='';l.style.top='';l.style.width=w+'%';l.style.transform=`translateX(${i*100}%)`;ic.style.fontSize=`min(${(w*.6).toFixed(1)}vw,20vh)`;ic.style.transform='rotate(-45deg)';nm.style.fontSize=`min(${(w*.13).toFixed(1)}vw,3.4vh)`}
     run.append(ic);d.append(t,run);l.append(nm,d);nm.style.color=r.color;$('tracks').append(l);lanes[r.id]={l,t,run,ic,i}});
 }
+function buildTug(rs){
+  const R=el('div','rp'),out=[];R.id='rope';
+  rs.forEach((r,i)=>{const s=el('div','sd s'+i),n=el('b','',r.name),p=el('div','pw'),f=el('div'),g=el('div','gl g'+i),q=el('div','pl p'+i);
+    n.style.color=f.style.background=g.style.background=r.color;f.id='pw'+i;q.id='pl'+i;p.append(f);s.append(n,p);for(let k=0;k<3;k++)q.append(el('i','',r.icon));R.append(q);out.push(s,g)});
+  R.append(el('div','kn'));$('tracks').replaceChildren(...out,R);
+}
 function tick(m){
+  if(game==='tug'){$('time').textContent=m.left+' с';$('rope').style.transform=`translateX(${((m.r[1][1]-m.r[0][1])*.14).toFixed(2)}vw)`;
+    m.r.forEach((x,i)=>{$('pw'+i).style.transform=`scaleX(${x[2]})`;$('pl'+i).style.transform=`rotate(${(i?1:-1)*x[2]*10}deg) translateY(${Math.sin(Date.now()/70+i)*4*x[2]}%)`});return}
   $('time').textContent=m.left+' с';
   if(m.r.length>SHOW)[...m.r].sort((a,b)=>b[1]-a[1]).forEach((x,i)=>{const L=lanes[x[0]];if(L){L.l.hidden=i>=SHOW;L.l.style.transform=`translate${game==='shake'?'X':'Y'}(${i*100}%)`}});
   for(const[id,pos,lv]of m.r){const L=lanes[id];if(!L)continue;if(game==='shake'){L.t.style.height=pos+'%';L.run.style.bottom=`calc(${pos}% - ${pos/100} * ${L.ic.style.fontSize})`;L.ic.style.transform=`translateX(${lv>.05?Math.sin(Date.now()/40+L.i)*5*lv:0}%) rotate(-45deg) scale(${1+lv*.15})`;continue}L.t.style.width=pos+'%';L.run.style.left=`calc(${pos}% - ${pos/100} * ${L.ic.style.fontSize} * 1.3)`;
     L.ic.style.transform=`scaleX(-1) translateY(${lv>.05?-Math.abs(Math.sin(Date.now()/90+L.i))*14*lv:0}%) scale(${1+lv*.15})`}
 }
-function countdown(m){see('race');build(m.racers);$('time').textContent='';timers.forEach(clearTimeout);$('count').hidden=false;$('count').textContent='3';beep(440,.25);
+function countdown(m){see('race');if(m.game!==game)setGame(m.game);build(m.racers);$('time').textContent='';timers.forEach(clearTimeout);$('count').hidden=false;$('count').textContent='3';beep(440,.25);
   timers=[[1300,'2'],[2600,'1']].map(([t,x])=>setTimeout(()=>{$('count').textContent=x;beep(440,.25)},t))}
-function done(m){see('done');const w=m.rank[0];$('wi').textContent=w.icon;$('wi').style.transform=game==='shake'?'rotate(-45deg)':'';$('win').textContent=w.pos?'Победа: '+w.name+'!':game==='shake'?'Никто не потряс!':'Никто не крикнул!';
-  const li=m.rank.slice(1,5).map((r,i)=>el('li','',(i+2)+'. '+r.icon+' '+r.name+(r.pos<100?' ('+r.pos+'%)':'')));if(m.loudest)li.push(el('li','',(game==='shake'?'Самые быстрые: ':'Самые громкие: ')+m.loudest));$('rest').replaceChildren(...li);
+function done(m){see('done');const w=m.rank[0];$('wi').textContent=w.icon;$('wi').style.transform=game==='shake'?'rotate(-45deg)':'';$('win').textContent=w.pos?'Победа: '+w.name+'!':game==='tug'?'Канат не сдвинулся!':game==='shake'?'Никто не потряс!':'Никто не крикнул!';
+  const li=m.rank.slice(1,5).map((r,i)=>el('li','',(i+2)+'. '+r.icon+' '+r.name+(r.pos<100&&game!=='tug'?' ('+r.pos+'%)':'')));if(m.loudest)li.push(el('li','',(game!=='scream'?'Самые быстрые: ':'Самые громкие: ')+m.loudest));$('rest').replaceChildren(...li);
   [523,659,784,1047].forEach((f,i)=>beep(f,.4,i*.15))}
 function connect(){
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
@@ -97,7 +112,7 @@ function connect(){
     if(m.t==='room'){store.set('kg-code',m.code);store.set('kg-token',m.token);$('qr').src='/qr/'+m.code+'.svg';$('link').textContent=location.host+'/p/'+m.code;
       if(location.protocol!=='https:'){$('msg').hidden=false;$('msg').textContent='Это проверочный запуск: на телефонах микрофон заработает только по адресу https://'}}
     if(m.t==='lobby')lobby(m);if(m.t==='countdown')countdown(m);if(m.t==='tick')tick(m);if(m.t==='done')done(m);
-    if(m.t==='go'){timers.forEach(clearTimeout);$('count').textContent=game==='shake'?'ТРЯСИ!':'КРИЧИ!';$('count').style.fontSize='20vh';beep(880,.6);timers=[setTimeout(()=>{$('count').hidden=true;$('count').style.fontSize=''},700)]}
+    if(m.t==='go'){timers.forEach(clearTimeout);$('count').textContent=game==='tug'?'ЖМИ!':game==='shake'?'ТРЯСИ!':'КРИЧИ!';$('count').style.fontSize='20vh';beep(880,.6);timers=[setTimeout(()=>{$('count').hidden=true;$('count').style.fontSize=''},700)]}
     if(m.t==='replaced'){dead=true;$('msg').hidden=false;$('msg').textContent='Экран открыт в другой вкладке'}
     if(m.t==='error'){dead=true;$('msg').hidden=false;$('msg').textContent=m.text}};
   ws.onclose=()=>{if(dead)return;$('msg').hidden=false;$('msg').textContent='Связь пропала, подключаюсь…';setTimeout(connect,1500)};
